@@ -1,0 +1,441 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>進度回報提醒</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #fff; --text: #1f2328; --muted: #6b7280; --line: #e5e7eb;
+    --primary: #2563eb; --primary-weak: #eff4ff;
+    --ok: #16a34a; --warn: #d97706; --warn-weak: #fff7e6; --bad: #dc2626; --bad-weak: #fef2f2;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #111418; --card: #1a1e24; --text: #e6e8eb; --muted: #9aa3ad; --line: #2c323a;
+      --primary: #5b8cff; --primary-weak: #1c2740;
+      --warn-weak: #2d2412; --bad-weak: #321a1a;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, -apple-system, "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif;
+         background: var(--bg); color: var(--text); line-height: 1.5; }
+  .wrap { max-width: 860px; margin: 0 auto; padding: 20px 16px 60px; }
+  header { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; margin-bottom: 16px; }
+  h1 { font-size: 22px; margin: 0; }
+  .clock { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 14px; }
+  .bar { display: flex; flex-wrap: wrap; gap: 8px; }
+  button, .btn { font: inherit; font-size: 14px; border: 1px solid var(--line); background: var(--card); color: var(--text);
+                 padding: 7px 12px; border-radius: 8px; cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; gap: 4px; }
+  button:hover, .btn:hover { border-color: var(--primary); }
+  .primary { background: var(--primary); border-color: var(--primary); color: #fff; }
+  .ok { background: var(--ok); border-color: var(--ok); color: #fff; }
+  .danger { color: var(--bad); }
+  .notice { background: var(--primary-weak); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; margin-bottom: 14px; font-size: 14px;
+            display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
+  .summary { display: flex; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; }
+  .pill { background: var(--card); border: 1px solid var(--line); border-radius: 999px; padding: 4px 12px; font-size: 13px; }
+  .pill b { font-variant-numeric: tabular-nums; }
+  .list { display: grid; gap: 10px; }
+  .item { background: var(--card); border: 1px solid var(--line); border-left: 5px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+  .item.soon { border-left-color: var(--warn); background: var(--warn-weak); }
+  .item.overdue { border-left-color: var(--bad); background: var(--bad-weak); }
+  .item.done { opacity: .6; }
+  .row1 { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; align-items: baseline; }
+  .name { font-weight: 600; font-size: 16px; }
+  .status { font-size: 13px; font-weight: 600; }
+  .overdue .status { color: var(--bad); } .soon .status { color: var(--warn); } .done .status { color: var(--ok); }
+  .meta { color: var(--muted); font-size: 13px; margin-top: 2px; word-break: break-all; }
+  .note { font-size: 13px; margin-top: 4px; white-space: pre-wrap; }
+  .actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .actions button, .actions .btn { padding: 5px 10px; font-size: 13px; }
+  .empty { text-align: center; color: var(--muted); padding: 40px 10px; background: var(--card); border: 1px dashed var(--line); border-radius: 10px; }
+  dialog { border: 1px solid var(--line); border-radius: 12px; padding: 0; width: min(520px, 94vw); background: var(--card); color: var(--text); }
+  dialog::backdrop { background: rgba(0,0,0,.4); }
+  form { padding: 18px; display: grid; gap: 12px; }
+  form h2 { margin: 0; font-size: 18px; }
+  label { display: grid; gap: 4px; font-size: 14px; }
+  label small { color: var(--muted); }
+  input, select, textarea { font: inherit; font-size: 15px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--text); width: 100%; }
+  textarea { min-height: 60px; resize: vertical; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .weekdays { display: flex; flex-wrap: wrap; gap: 6px; }
+  .weekdays label { display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--line); border-radius: 8px; padding: 4px 8px; cursor: pointer; }
+  .weekdays input { width: auto; }
+  .form-actions { display: flex; justify-content: flex-end; gap: 8px; }
+  .hidden { display: none !important; }
+  .toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); background: #111; color: #fff; padding: 10px 16px; border-radius: 8px; font-size: 14px; z-index: 9; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>📋 進度回報提醒</h1>
+      <div class="clock" id="clock"></div>
+    </div>
+    <div class="bar">
+      <button class="primary" id="addBtn">＋ 新增提醒</button>
+      <button id="exportBtn">匯出備份</button>
+      <button id="importBtn">匯入備份</button>
+      <input type="file" id="importFile" accept="application/json" class="hidden">
+    </div>
+  </header>
+
+  <div class="notice" id="notifNotice">
+    <span id="notifText">開啟瀏覽器通知，時間到時才能跳出提醒（請保持此分頁開著）。</span>
+    <span class="bar">
+      <button class="primary" id="notifBtn">開啟通知</button>
+      <button id="testBtn">測試提醒</button>
+    </span>
+  </div>
+
+  <div class="summary" id="summary"></div>
+  <div class="list" id="list"></div>
+</div>
+
+<dialog id="dlg">
+  <form id="form" method="dialog">
+    <h2 id="dlgTitle">新增提醒</h2>
+    <label>名稱
+      <input name="name" required placeholder="例如：每週進度回報">
+    </label>
+    <label>回報表單網址
+      <input name="url" type="url" placeholder="https://forms.gle/...">
+    </label>
+    <label>重複方式
+      <select name="type">
+        <option value="once">單次</option>
+        <option value="daily">每天</option>
+        <option value="weekly">每週</option>
+        <option value="monthly">每月</option>
+      </select>
+    </label>
+    <label data-for="once">日期
+      <input name="date" type="date">
+    </label>
+    <div data-for="weekly">
+      <div style="font-size:14px;margin-bottom:4px">星期幾</div>
+      <div class="weekdays" id="weekdays"></div>
+    </div>
+    <label data-for="monthly">每月幾號
+      <input name="monthDay" type="number" min="1" max="31" value="1">
+      <small>若當月沒有這一天，會改在月底提醒</small>
+    </label>
+    <div class="grid2">
+      <label>回報截止時間
+        <input name="time" type="time" value="17:00" required>
+      </label>
+      <label>提前提醒
+        <select name="lead">
+          <option value="0">準時</option>
+          <option value="10">10 分鐘前</option>
+          <option value="30">30 分鐘前</option>
+          <option value="60">1 小時前</option>
+          <option value="180">3 小時前</option>
+          <option value="1440">1 天前</option>
+        </select>
+      </label>
+    </div>
+    <label>備註
+      <textarea name="note" placeholder="要回報的內容、注意事項…"></textarea>
+    </label>
+    <div class="form-actions">
+      <button type="button" id="cancelBtn">取消</button>
+      <button type="submit" class="primary">儲存</button>
+    </div>
+  </form>
+</dialog>
+
+<script>
+(() => {
+  const KEY = 'progress-reminder.v1';
+  const REPEAT_MS = 30 * 60 * 1000;   // 逾期未回報：每 30 分鐘再提醒一次
+  const SOON_MS = 24 * 60 * 60 * 1000; // 24 小時內顯示「快到期」
+  const WD = ['日', '一', '二', '三', '四', '五', '六'];
+  const TYPE_LABEL = { once: '單次', daily: '每天', weekly: '每週', monthly: '每月' };
+  const $ = s => document.querySelector(s);
+
+  let items = load();
+  let editingId = null;
+
+  function load() {
+    try { return JSON.parse(localStorage.getItem(KEY)) || []; } catch { return []; }
+  }
+  function save() { localStorage.setItem(KEY, JSON.stringify(items)); }
+  function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
+  const pad = n => String(n).padStart(2, '0');
+
+  // ---------- 時間計算 ----------
+  function atTime(d, time) {
+    const [h, m] = time.split(':').map(Number);
+    const x = new Date(d); x.setHours(h, m, 0, 0); return x;
+  }
+  // 回傳 >= from 的下一次截止時間 (ms)；單次且已過去則回傳該時間本身
+  function nextOccurrence(it, from) {
+    const f = new Date(from);
+    if (it.type === 'once') {
+      if (!it.date) return null;
+      const [y, mo, d] = it.date.split('-').map(Number);
+      return atTime(new Date(y, mo - 1, d), it.time).getTime();
+    }
+    if (it.type === 'daily') {
+      let c = atTime(f, it.time);
+      if (c < f) c.setDate(c.getDate() + 1);
+      return c.getTime();
+    }
+    if (it.type === 'weekly') {
+      const days = it.weekdays && it.weekdays.length ? it.weekdays : [f.getDay()];
+      for (let i = 0; i < 8; i++) {
+        const c = atTime(f, it.time); c.setDate(c.getDate() + i);
+        if (days.includes(c.getDay()) && c >= f) return c.getTime();
+      }
+      return null;
+    }
+    if (it.type === 'monthly') {
+      for (let i = 0; i < 3; i++) {
+        const y = f.getFullYear(), m = f.getMonth() + i;
+        const last = new Date(y, m + 1, 0).getDate();
+        const c = atTime(new Date(y, m, Math.min(it.monthDay || 1, last)), it.time);
+        if (c >= f) return c.getTime();
+      }
+      return null;
+    }
+    return null;
+  }
+  function remindAt(it) {
+    if (it.snoozeUntil) return it.snoozeUntil;
+    return it.due - (Number(it.lead) || 0) * 60000;
+  }
+
+  function fmt(ms) {
+    const d = new Date(ms);
+    return `${d.getMonth() + 1}/${d.getDate()}（${WD[d.getDay()]}）${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  }
+  function rel(ms) {
+    const diff = ms - Date.now(), a = Math.abs(diff);
+    const mins = Math.round(a / 60000), hrs = Math.floor(mins / 60), days = Math.floor(hrs / 24);
+    let s = days >= 1 ? `${days} 天 ${hrs % 24} 小時` : hrs >= 1 ? `${hrs} 小時 ${mins % 60} 分` : `${mins} 分鐘`;
+    return diff >= 0 ? `還有 ${s}` : `已逾期 ${s}`;
+  }
+  function ruleText(it) {
+    if (it.type === 'once') return `單次 ${it.date} ${it.time}`;
+    if (it.type === 'daily') return `每天 ${it.time}`;
+    if (it.type === 'weekly') return `每週${(it.weekdays || []).sort().map(d => WD[d]).join('、')} ${it.time}`;
+    return `每月 ${it.monthDay} 號 ${it.time}`;
+  }
+
+  // ---------- 畫面 ----------
+  function statusOf(it) {
+    if (it.done) return 'done';
+    const now = Date.now();
+    if (now >= it.due) return 'overdue';
+    if (it.due - now <= SOON_MS || now >= remindAt(it)) return 'soon';
+    return 'normal';
+  }
+  function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+
+  function renderClock() {
+    const now = new Date();
+    $('#clock').textContent = `現在 ${now.getFullYear()}/${now.getMonth() + 1}/${now.getDate()}（${WD[now.getDay()]}）${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
+  }
+  function render() {
+    renderClock();
+
+    const sorted = [...items].sort((a, b) => (a.done - b.done) || (a.due - b.due));
+    const count = { overdue: 0, soon: 0, normal: 0, done: 0 };
+    sorted.forEach(it => count[statusOf(it)]++);
+    $('#summary').innerHTML = `
+      <span class="pill">🔴 逾期 <b>${count.overdue}</b></span>
+      <span class="pill">🟡 快到期 <b>${count.soon}</b></span>
+      <span class="pill">⚪ 進行中 <b>${count.normal}</b></span>
+      <span class="pill">✅ 已完成 <b>${count.done}</b></span>`;
+
+    if (!sorted.length) {
+      $('#list').innerHTML = `<div class="empty">還沒有提醒。按右上角「＋ 新增提醒」加入第一個回報表單。</div>`;
+      return;
+    }
+    $('#list').innerHTML = sorted.map(it => {
+      const st = statusOf(it);
+      const label = st === 'done' ? `✅ 已完成（${it.lastReported ? fmt(it.lastReported) : ''}）`
+                  : st === 'overdue' ? `🔴 ${rel(it.due)}` : `${st === 'soon' ? '🟡 ' : ''}${rel(it.due)}`;
+      return `<div class="item ${st}" data-id="${it.id}">
+        <div class="row1">
+          <span class="name">${esc(it.name)}</span>
+          <span class="status">${label}</span>
+        </div>
+        <div class="meta">截止：${it.done ? '—' : fmt(it.due)}　｜　${esc(ruleText(it))}${Number(it.lead) ? `　｜　提前 ${it.lead >= 60 ? it.lead / 60 + ' 小時' : it.lead + ' 分鐘'}提醒` : ''}${it.snoozeUntil ? `　｜　⏰ 稍後提醒 ${fmt(it.snoozeUntil)}` : ''}</div>
+        ${it.url ? `<div class="meta">🔗 ${esc(it.url)}</div>` : ''}
+        ${it.note ? `<div class="note">${esc(it.note)}</div>` : ''}
+        <div class="actions">
+          ${it.url ? `<a class="btn primary" href="${esc(it.url)}" target="_blank" rel="noopener" data-act="open">開啟表單</a>` : ''}
+          ${it.done ? `<button data-act="reopen">重新啟用</button>` : `<button class="ok" data-act="report">已回報 ✓</button>
+          <button data-act="snooze">稍後 30 分鐘</button>`}
+          <button data-act="edit">編輯</button>
+          <button class="danger" data-act="del">刪除</button>
+        </div>
+      </div>`;
+    }).join('');
+  }
+
+  $('#list').addEventListener('click', e => {
+    const btn = e.target.closest('[data-act]'); if (!btn) return;
+    const it = items.find(x => x.id === btn.closest('.item').dataset.id); if (!it) return;
+    const act = btn.dataset.act;
+    if (act === 'open') return;
+    if (act === 'report') markReported(it);
+    if (act === 'snooze') { it.snoozeUntil = Date.now() + 30 * 60000; it.lastNotified = 0; toast('30 分鐘後再提醒你'); }
+    if (act === 'edit') return openForm(it);
+    if (act === 'del') { if (!confirm(`刪除「${it.name}」？`)) return; items = items.filter(x => x !== it); }
+    if (act === 'reopen') { it.done = false; it.due = nextOccurrence(it, Date.now()) ?? Date.now(); resetNotify(it); }
+    save(); render();
+  });
+
+  function resetNotify(it) { it.lastNotified = 0; it.snoozeUntil = null; }
+
+  function markReported(it) {
+    it.lastReported = Date.now();
+    resetNotify(it);
+    if (it.type === 'once') { it.done = true; toast('已完成 ✓'); }
+    else {
+      // 下一次：從這次截止之後、且不早於現在
+      const from = Math.max(it.due + 60000, Date.now());
+      it.due = nextOccurrence(it, from);
+      toast(`已回報 ✓ 下次：${fmt(it.due)}`);
+    }
+  }
+
+  // ---------- 表單 ----------
+  const form = $('#form'), dlg = $('#dlg');
+  $('#weekdays').innerHTML = WD.map((w, i) => `<label><input type="checkbox" value="${i}">${w}</label>`).join('');
+  function syncType() {
+    const t = form.type.value;
+    document.querySelectorAll('[data-for]').forEach(el => el.classList.toggle('hidden', el.dataset.for !== t));
+    form.date.required = t === 'once';
+  }
+  form.type.addEventListener('change', syncType);
+
+  function openForm(it) {
+    editingId = it ? it.id : null;
+    $('#dlgTitle').textContent = it ? '編輯提醒' : '新增提醒';
+    form.reset();
+    const today = new Date();
+    const v = it || { type: 'weekly', time: '17:00', lead: 30, monthDay: today.getDate(), weekdays: [today.getDay()],
+                      date: `${today.getFullYear()}-${pad(today.getMonth() + 1)}-${pad(today.getDate())}` };
+    form.name.value = v.name || ''; form.url.value = v.url || ''; form.type.value = v.type;
+    form.date.value = v.date || ''; form.time.value = v.time; form.lead.value = String(v.lead ?? 0);
+    form.monthDay.value = v.monthDay || 1; form.note.value = v.note || '';
+    document.querySelectorAll('#weekdays input').forEach(cb => cb.checked = (v.weekdays || []).includes(Number(cb.value)));
+    syncType();
+    dlg.showModal();
+  }
+  $('#addBtn').onclick = () => openForm(null);
+  $('#cancelBtn').onclick = () => dlg.close();
+
+  form.addEventListener('submit', e => {
+    const data = {
+      name: form.name.value.trim(), url: form.url.value.trim(), type: form.type.value,
+      date: form.date.value, time: form.time.value, lead: Number(form.lead.value),
+      monthDay: Number(form.monthDay.value) || 1, note: form.note.value.trim(),
+      weekdays: [...document.querySelectorAll('#weekdays input:checked')].map(cb => Number(cb.value)),
+    };
+    if (data.type === 'weekly' && !data.weekdays.length) { e.preventDefault(); alert('請至少選一個星期幾'); return; }
+    let it = items.find(x => x.id === editingId);
+    if (!it) { it = { id: uid() }; items.push(it); }
+    Object.assign(it, data, { done: false });
+    resetNotify(it);
+    it.due = nextOccurrence(it, Date.now()) ?? Date.now();
+    save(); render(); toast('已儲存');
+  });
+
+  // ---------- 通知 ----------
+  function updateNotifUI() {
+    if (!('Notification' in window)) { $('#notifText').textContent = '此瀏覽器不支援系統通知，時間到會改用頁面彈窗與提示音提醒。'; $('#notifBtn').classList.add('hidden'); return; }
+    const p = Notification.permission;
+    if (p === 'granted') { $('#notifText').textContent = '✅ 通知已開啟。請保持此分頁開著（可以縮小），時間到就會提醒你。'; $('#notifBtn').classList.add('hidden'); }
+    else if (p === 'denied') { $('#notifText').textContent = '⚠️ 通知被封鎖了，請到瀏覽器網址列左邊的設定允許通知。目前改用頁面彈窗與提示音提醒。'; $('#notifBtn').classList.add('hidden'); }
+  }
+  $('#notifBtn').onclick = async () => { await Notification.requestPermission(); updateNotifUI(); };
+  $('#testBtn').onclick = () => fire({ id: 'test', name: '測試提醒', url: '', due: Date.now() }, true);
+
+  let audioCtx;
+  function beep() {
+    try {
+      audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+      [0, 0.25, 0.5].forEach(t => {
+        const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+        o.frequency.value = 880; o.connect(g); g.connect(audioCtx.destination);
+        g.gain.setValueAtTime(0.2, audioCtx.currentTime + t);
+        g.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + t + 0.2);
+        o.start(audioCtx.currentTime + t); o.stop(audioCtx.currentTime + t + 0.2);
+      });
+    } catch {}
+  }
+
+  function fire(it, isTest) {
+    const overdue = Date.now() >= it.due;
+    const body = isTest ? '提醒功能正常 👍' : `${overdue ? '⚠️ 已逾期，請盡快回報' : '截止：' + fmt(it.due)}${it.url ? '\n點這裡開啟表單' : ''}`;
+    beep();
+    if ('Notification' in window && Notification.permission === 'granted') {
+      const n = new Notification(`📋 該回報了：${it.name}`, { body, tag: it.id, requireInteraction: true });
+      n.onclick = () => { window.focus(); if (it.url) window.open(it.url, '_blank', 'noopener'); n.close(); };
+    } else if (!isTest || !('Notification' in window) || Notification.permission === 'denied') {
+      setTimeout(() => alert(`📋 該回報了：${it.name}\n${body}`), 50);
+    }
+    const orig = document.title; document.title = `🔔 ${it.name}`;
+    setTimeout(() => document.title = orig, 15000);
+  }
+
+  function check() {
+    const now = Date.now(); let changed = false;
+    for (const it of items) {
+      if (it.done || !it.due) continue;
+      if (now >= remindAt(it) && (!it.lastNotified || now - it.lastNotified >= REPEAT_MS)) {
+        it.lastNotified = now;
+        if (it.snoozeUntil && now >= it.snoozeUntil) it.snoozeUntil = null;
+        fire(it); changed = true;
+      }
+    }
+    if (changed) save();
+    render();
+  }
+
+  // ---------- 備份 ----------
+  $('#exportBtn').onclick = () => {
+    const blob = new Blob([JSON.stringify(items, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+    const d = new Date(); a.download = `progress-reminder-${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}.json`;
+    a.click(); URL.revokeObjectURL(a.href);
+  };
+  $('#importBtn').onclick = () => $('#importFile').click();
+  $('#importFile').onchange = async e => {
+    const f = e.target.files[0]; if (!f) return;
+    try {
+      const data = JSON.parse(await f.text());
+      if (!Array.isArray(data)) throw 0;
+      if (!confirm(`匯入 ${data.length} 筆提醒？（會取代目前的資料）`)) return;
+      items = data; save(); render(); toast('匯入完成');
+    } catch { alert('檔案格式不正確'); }
+    e.target.value = '';
+  };
+
+  let toastTimer;
+  function toast(msg) {
+    let t = document.querySelector('.toast');
+    if (!t) { t = document.createElement('div'); t.className = 'toast'; document.body.appendChild(t); }
+    t.textContent = msg; t.classList.remove('hidden');
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.add('hidden'), 2500);
+  }
+
+  // 其他分頁修改時同步
+  window.addEventListener('storage', e => { if (e.key === KEY) { items = load(); render(); } });
+
+  updateNotifUI();
+  check();
+  setInterval(check, 1000 * 15);
+  setInterval(renderClock, 1000);
+  setInterval(render, 1000 * 60);
+})();
+</script>
+</body>
+</html>
